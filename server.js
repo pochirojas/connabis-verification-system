@@ -13,6 +13,7 @@ import adminRoutes from './routes/admin.js';
 import registerRoutes from './routes/register.js';
 import resendRoutes from './routes/resend.js';
 import ordersRoutes, { checkOrder } from './routes/orders.js';
+import reviewsRoutes, { adminRouter as reviewsAdminRoutes, sweepPendingReviews } from './routes/reviews.js';
 import { sendTestEmail } from './services/email.js';
 import { logEvent } from './services/logger.js';
 import { getCustomer, getCustomerMetafield } from './services/shopify.js';
@@ -160,10 +161,12 @@ app.get('/cart-gate', async (req, res) => {
 app.use('/webhooks/shopify', shopifyRoutes);
 app.use('/suma', sumaRoutes);
 app.use('/profile', profileRoutes);
+app.use('/admin/reviews', reviewsAdminRoutes); // must be before /admin
 app.use('/admin', adminRoutes);
 app.use('/register', registerRoutes);
 app.use('/resend-verification', resendRoutes);
 app.use('/webhooks/orders', ordersRoutes);
+app.use('/webhooks/judgeme', reviewsRoutes);
 
 // One-time setup: register orders/create webhook (key = OVERRIDE_SECRET-derived)
 app.post('/admin/setup-order-webhook', async (req, res) => {
@@ -231,4 +234,13 @@ app.listen(PORT, () => {
       console.warn('[Keep-Alive] Ping failed:', err.message);
     }
   }, 10 * 60 * 1000); // Every 10 minutes
+
+  // Review guard sweep: re-check pending Judge.me reviews every 30 minutes
+  if (process.env.JUDGEME_API_TOKEN) {
+    setInterval(() => {
+      sweepPendingReviews()
+        .then(r => r.checked && console.log(`[ReviewGuard] Sweep checked ${r.checked} pending reviews`))
+        .catch(err => console.warn('[ReviewGuard] Sweep failed:', err.message));
+    }, 30 * 60 * 1000);
+  }
 });

@@ -93,7 +93,7 @@ export async function shopifyAdminFetch(endpoint, options = {}) {
 }
 
 // Make authenticated GraphQL request to Shopify Admin API
-async function shopifyGraphQL(query, variables = {}) {
+export async function shopifyGraphQL(query, variables = {}) {
   const shop = process.env.SHOPIFY_STORE_URL;
   const token = await getAccessToken();
 
