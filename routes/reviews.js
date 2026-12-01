@@ -167,15 +167,19 @@ adminRouter.post('/sweep', async (req, res) => {
   try { res.json(await sweepPendingReviews()); } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// One-time: register the Judge.me review/created webhook: POST /admin/reviews/setup-webhook?key=...
+// Ensure the Judge.me review/created webhook points here (runs on boot; idempotent)
+export async function ensureReviewWebhook() {
+  if (!judgemeEnabled()) return { skipped: 'no token' };
+  const base = process.env.APP_BASE_URL || 'https://connabis-verification-system.onrender.com';
+  const url = `${base}/webhooks/judgeme/review?key=${reviewsKey()}`;
+  const existing = await listWebhooks();
+  if (existing.some(w => w.key === 'review/created' && w.url === url)) return { already: true };
+  return { created: await createWebhook('review/created', url) };
+}
+
+// Manual trigger: POST /admin/reviews/setup-webhook?key=...
 adminRouter.post('/setup-webhook', async (req, res) => {
-  try {
-    const base = process.env.APP_BASE_URL || 'https://connabis-verification-system.onrender.com';
-    const url = `${base}/webhooks/judgeme/review?key=${reviewsKey()}`;
-    const existing = await listWebhooks();
-    if (existing.some(w => w.key === 'review/created' && w.url === url)) return res.json({ ok: true, already: true });
-    res.json({ ok: true, created: await createWebhook('review/created', url) });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  try { res.json({ ok: true, ...(await ensureReviewWebhook()) }); } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 export default router;

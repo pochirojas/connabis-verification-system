@@ -13,7 +13,7 @@ import adminRoutes from './routes/admin.js';
 import registerRoutes from './routes/register.js';
 import resendRoutes from './routes/resend.js';
 import ordersRoutes, { checkOrder } from './routes/orders.js';
-import reviewsRoutes, { adminRouter as reviewsAdminRoutes, sweepPendingReviews } from './routes/reviews.js';
+import reviewsRoutes, { adminRouter as reviewsAdminRoutes, sweepPendingReviews, ensureReviewWebhook } from './routes/reviews.js';
 import { sendTestEmail } from './services/email.js';
 import { logEvent } from './services/logger.js';
 import { getCustomer, getCustomerMetafield } from './services/shopify.js';
@@ -237,6 +237,12 @@ app.listen(PORT, () => {
 
   // Review guard sweep: re-check pending Judge.me reviews every 30 minutes
   if (process.env.JUDGEME_API_TOKEN) {
+    ensureReviewWebhook()
+      .then(r => console.log('[ReviewGuard] Judge.me webhook:', JSON.stringify(r)))
+      .catch(err => console.warn('[ReviewGuard] Webhook setup failed:', err.message));
+    sweepPendingReviews()
+      .then(r => console.log(`[ReviewGuard] Initial sweep checked ${r.checked} pending reviews`))
+      .catch(err => console.warn('[ReviewGuard] Initial sweep failed:', err.message));
     setInterval(() => {
       sweepPendingReviews()
         .then(r => r.checked && console.log(`[ReviewGuard] Sweep checked ${r.checked} pending reviews`))
