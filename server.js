@@ -14,7 +14,7 @@ import registerRoutes from './routes/register.js';
 import resendRoutes from './routes/resend.js';
 import ordersRoutes, { checkOrder } from './routes/orders.js';
 import reviewsRoutes, { adminRouter as reviewsAdminRoutes, sweepPendingReviews, ensureReviewWebhook } from './routes/reviews.js';
-import { birthdaysAdminRouter, scheduleDailyBirthdaySync } from './routes/birthdays.js';
+import { birthdaysAdminRouter, scheduleDailyBirthdaySync, scheduleBootDryRun } from './routes/birthdays.js';
 import { sendTestEmail } from './services/email.js';
 import { logEvent } from './services/logger.js';
 import { getCustomer, getCustomerMetafield } from './services/shopify.js';
@@ -239,6 +239,7 @@ app.listen(PORT, () => {
 
   // BLOY birthday safety net (only with BLOY_API_KEY and BLOY_BIRTHDAY_AUTOSYNC=true)
   if (scheduleDailyBirthdaySync()) console.log('[BLOY Birthdays] Daily Shopify → BLOY birthday sync scheduled');
+  else if (scheduleBootDryRun()) console.log('[BLOY Birthdays] Read-only dry run starts in 1 minute');
 
   // Review guard sweep: re-check pending Judge.me reviews every 30 minutes
   if (process.env.JUDGEME_API_TOKEN) {

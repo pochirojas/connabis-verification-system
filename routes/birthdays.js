@@ -93,6 +93,10 @@ export async function runBirthdayReconcile({ apply = false } = {}) {
       job.running = false;
       job.finishedAt = new Date().toISOString();
       console.log('[BLOY Birthdays] Reconcile finished:', JSON.stringify({ apply, ...job.counts, fatal: job.fatal }));
+      // Ids and dates only (no emails) so the result can be read from Render's logs.
+      console.log('[BLOY Birthdays] Likely missed this year:', JSON.stringify(job.likely_missed_this_year.map(x => [x.id, x.birthday, x.bloy])));
+      if (job.conflicts.length) console.log('[BLOY Birthdays] Conflicts:', JSON.stringify(job.conflicts.map(x => [x.id, x.shopify, x.bloy])));
+      if (job.errors.length) console.log('[BLOY Birthdays] Errors:', JSON.stringify(job.errors.slice(0, 10)));
     }
   })();
 
@@ -126,6 +130,14 @@ birthdaysAdminRouter.get('/check', async (req, res) => {
     res.json({ shopify: raw, parsed: parseBirthDate(raw), ...(await reconcileBirthday(req.query.id, raw, { dryRun: true })) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+// After each deploy: one read-only dry run, so the result shows in Render's logs.
+export function scheduleBootDryRun() {
+  if (!bloyEnabled() || process.env.BLOY_BIRTHDAY_BOOT_DRYRUN === 'false') return false;
+  setTimeout(() => runBirthdayReconcile({ apply: false })
+    .catch((err) => console.warn('[BLOY Birthdays] Boot dry run failed:', err.message)), 60 * 1000);
+  return true;
+}
 
 // Daily safety net (opt-in). Runs ~10 minutes after boot, then every 24 hours.
 export function scheduleDailyBirthdaySync() {
