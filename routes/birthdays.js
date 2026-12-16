@@ -1,6 +1,6 @@
 // routes/birthdays.js — Shopify → BLOY birthday reconcile (backfill + daily safety net)
 //
-// Admin endpoints (key = HMAC of OVERRIDE_SECRET, see birthdaysKey()):
+// Admin endpoints (key = HMAC of OVERRIDE_SECRET, see birthdaysKey(); closed if it isn't set):
 //   POST /admin/birthdays/run?key=...            dry run: reads only, changes nothing
 //   POST /admin/birthdays/run?key=...&apply=1    sends missing/wrong-year birthdays to BLOY
 //   GET  /admin/birthdays/report?key=...         progress and result of the last run
@@ -14,8 +14,11 @@ import crypto from 'crypto';
 import { shopifyGraphQL } from '../services/shopify.js';
 import { bloyEnabled, reconcileBirthday, parseBirthDate, sleep } from '../services/bloy.js';
 
+// No fallback secret on purpose: this repo is public, so a default would let anyone
+// compute the key. Without OVERRIDE_SECRET set in Render, these endpoints stay closed.
 export function birthdaysKey() {
-  return crypto.createHmac('sha256', process.env.OVERRIDE_SECRET || 'connabis-override-secret-2026')
+  if (!process.env.OVERRIDE_SECRET) return null;
+  return crypto.createHmac('sha256', process.env.OVERRIDE_SECRET)
     .update('bloy-birthdays').digest('hex').slice(0, 24);
 }
 
@@ -97,8 +100,10 @@ export async function runBirthdayReconcile({ apply = false } = {}) {
 }
 
 export const birthdaysAdminRouter = express.Router();
-birthdaysAdminRouter.use((req, res, next) =>
-  req.query.key === birthdaysKey() ? next() : res.status(403).json({ error: 'forbidden' }));
+birthdaysAdminRouter.use((req, res, next) => {
+  const key = birthdaysKey();
+  return key && req.query.key === key ? next() : res.status(403).json({ error: 'forbidden' });
+});
 
 birthdaysAdminRouter.post('/run', async (req, res) => {
   try {
