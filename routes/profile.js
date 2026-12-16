@@ -116,6 +116,8 @@ router.post('/complete', express.urlencoded({ extended: true }), async (req, res
       setCustomerMetafield(cid, 'birth_date', birth_date),
       setCustomerMetafield(cid, 'purchase_intent', purchase_intent || 'Adquirir todos los productos'),
     ]);
+    // Send the birthday to BLOY too, so the birthday ConnaPoints arrive (runs in background)
+    syncBirthdayToBloyInBackground(cid, birth_date);
 
     if (isHongosOnly) {
       // Solo Hongos: same as register.js — Verified + Solo Hongos, no VeriDoc, no note

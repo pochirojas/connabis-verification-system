@@ -3,6 +3,7 @@
 import express from 'express';
 import { logEvent } from '../services/logger.js';
 import { addTag, addVerifiedTag, setCustomerMetafield, createCustomer, shopifyAdminFetch } from '../services/shopify.js';
+import { syncBirthdayToBloyInBackground } from '../services/bloy.js';
 import { startVerificationFlow } from './shopify.js';
 import { sendVerificationEmail } from '../services/email.js';
 
@@ -152,6 +153,8 @@ router.post('/', async (req, res) => {
       setCustomerMetafield(id, 'birth_date', birth_date),
       setCustomerMetafield(id, 'purchase_intent', purchase_intent || 'No especificado'),
     ]);
+    // Send the birthday to BLOY too, so the birthday ConnaPoints arrive (runs in background)
+    syncBirthdayToBloyInBackground(id, birth_date);
 
     logEvent({ type: 'webhook', status: 'ok', detail: 'New customer registered via custom form', customerId: id, email: customer.email });
 
