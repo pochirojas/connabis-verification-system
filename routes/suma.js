@@ -1,7 +1,8 @@
 // routes/suma.js — VeriDocID Webhook & Callback Handlers
 import express from 'express';
 import { sendVerificationResultEmail, sendDebugAdminEmail, sendErrorAlertEmail } from '../services/email.js';
-import { generateOverrideToken } from './admin.js';
+import { generateOverrideToken, adminKey } from './admin.js';
+import { timingSafeEqual } from 'crypto';
 
 const BASE_URL = process.env.RENDER_EXTERNAL_URL || 'https://connabis-verification-system.onrender.com';
 function makeOverrideUrl(customerId) {
@@ -190,7 +191,40 @@ router.post('/webhook', express.json(), async (req, res) => {
   res.status(200).json({ received: true });
 
   try {
-    const payload = req.body;
+    const posted = req.body || {};
+
+    // SECURITY: this endpoint has no signature, and the repo is public, so anyone
+    // could POST {"id":"shopify_<cid>","globalResult":"Ok"}. Never trust the body:
+    // take only the session uuid from it and read the real result from SUMA's API.
+    const postedUuid = posted.identifier || posted.uuid || posted.verification_id;
+    if (!postedUuid || typeof postedUuid !== 'string' || !/^[0-9a-f-]{20,}$/i.test(postedUuid)) {
+      console.warn('[VeriDocID Webhook] Rejected: no valid session uuid in body. Keys:', Object.keys(posted));
+      logEvent({ type: 'error', status: 'warn', detail: 'VeriDocID webhook rejected: sin uuid de sesión válido' });
+      return;
+    }
+    let payload;
+    try {
+      let status = null;
+      for (let i = 0; i < 4; i++) {
+        status = await checkVerificationStatus(postedUuid);
+        if (status === 'Checked') break;
+        await new Promise(r => setTimeout(r, 3000));
+      }
+      if (status !== 'Checked') {
+        console.warn('[VeriDocID Webhook] Session', postedUuid, 'not Checked at SUMA (', status, ') — ignoring body');
+        logEvent({ type: 'verification', status: 'warn', detail: `Webhook ignorado: sesión ${postedUuid} en estado ${status} en SUMA` });
+        return;
+      }
+      payload = await getVerificationResults(postedUuid);
+    } catch (e) {
+      console.error('[VeriDocID Webhook] Could not confirm result with SUMA:', e.message);
+      logEvent({ type: 'error', status: 'error', detail: `Webhook: no se pudo confirmar con SUMA la sesión ${postedUuid}: ${e.message}` });
+      sendErrorAlertEmail({ context: 'VeriDocID webhook (confirmación con SUMA)', error: `${e.message}. Sesión ${postedUuid}. No se verificó a nadie; revisa a mano.` }).catch(() => {});
+      return;
+    }
+    if (!payload || typeof payload !== 'object') return;
+    // Keep the uuid even if SUMA's results omit it
+    if (!payload.identifier && !payload.uuid) payload.identifier = postedUuid;
 
     // VeriDocID payloads can vary — extract what we can
     // The "id" field we set during createVerification is "shopify_<customerId>"
@@ -353,6 +387,10 @@ router.post('/webhook', express.json(), async (req, res) => {
 router.get('/check/:uuid', async (req, res) => {
   const { uuid } = req.params;
   const { customer: customerId } = req.query;
+  // Manual tool: needs the admin key, like the rest of /admin
+  const got = Buffer.from(String(req.query.key || ''));
+  const want = Buffer.from(adminKey());
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return res.status(403).json({ error: 'forbidden' });
 
   console.log('[VeriDocID Check] Manual check for UUID:', uuid, '| Customer:', customerId);
 
@@ -364,7 +402,14 @@ router.get('/check/:uuid', async (req, res) => {
       const results = await getVerificationResults(uuid);
       const isVerified = determineVerificationSuccess(results);
 
-      if (customerId && isVerified) {
+      // The session must belong to this customer: a passed session of someone
+      // else cannot verify another account.
+      const owner = typeof results?.id === 'string' ? results.id : '';
+      const belongs = customerId && owner === `shopify_${customerId}`;
+      if (customerId && isVerified && !belongs) {
+        return res.status(409).json({ error: `La sesión ${uuid} es de "${owner}", no de shopify_${customerId}. No se verificó a nadie.` });
+      }
+      if (customerId && isVerified && belongs) {
         try {
           const shopifyResult = await markCustomerVerified(customerId);
           console.log('[VeriDocID Check] Customer marked as verified:', shopifyResult.verifiedNumber);
