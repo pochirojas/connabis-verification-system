@@ -24,7 +24,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 function hmacOk(req) {
   const h = req.headers['x-shopify-hmac-sha256'];
   if (!h || !req.rawBody) return false;
-  for (const s of [process.env.SHOPIFY_WEBHOOK_SECRET, process.env.SHOPIFY_CLIENT_SECRET].filter(Boolean)) {
+  for (const s of [process.env.SHOPIFY_WEBHOOK_SECRET, process.env.SHOPIFY_CLIENT_SECRET_NEW, process.env.SHOPIFY_CLIENT_SECRET].filter(Boolean)) {
     const d = crypto.createHmac('sha256', s).update(req.rawBody).digest('base64');
     if (d.length === h.length && crypto.timingSafeEqual(Buffer.from(d), Buffer.from(h))) return true;
   }
@@ -144,6 +144,18 @@ export async function sweepRecentOrders() {
     catch (e) { console.error('[Orders] sweep check failed', o.name, e.message); }
   }
   return { checked: (orders || []).length, flagged };
+}
+
+// Make sure the app that issues our token has its own orders/create webhook here.
+// Webhooks belong to the app that created them, so after switching to the new app
+// this registers one for it. The old app's webhook keeps arriving too; duplicates
+// are skipped by order id.
+export async function ensureOrderWebhook() {
+  const address = `${process.env.APP_BASE_URL || 'https://connabis-verification-system.onrender.com'}/webhooks/orders/create`;
+  const list = await shopifyAdminFetch('/webhooks.json?topic=orders/create');
+  if ((list.webhooks || []).some(w => w.address === address)) return { already: true };
+  const r = await shopifyAdminFetch('/webhooks.json', { method: 'POST', body: JSON.stringify({ webhook: { topic: 'orders/create', address, format: 'json' } }) });
+  return { created: r.webhook?.id || true };
 }
 
 export default router;

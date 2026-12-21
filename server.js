@@ -12,7 +12,7 @@ import profileRoutes from './routes/profile.js';
 import adminRoutes from './routes/admin.js';
 import registerRoutes from './routes/register.js';
 import resendRoutes from './routes/resend.js';
-import ordersRoutes, { checkOrder, sweepRecentOrders } from './routes/orders.js';
+import ordersRoutes, { checkOrder, sweepRecentOrders, ensureOrderWebhook } from './routes/orders.js';
 import reviewsRoutes, { adminRouter as reviewsAdminRoutes, sweepPendingReviews, ensureReviewWebhook } from './routes/reviews.js';
 import { birthdaysAdminRouter, scheduleDailyBirthdaySync, scheduleBootDryRun } from './routes/birthdays.js';
 import { sendTestEmail } from './services/email.js';
@@ -247,6 +247,12 @@ app.listen(PORT, () => {
     .then(r => r.flagged && console.log(`[Orders] Sweep checked ${r.checked}, flagged ${r.flagged}`))
     .catch(err => console.warn('[Orders] Sweep failed:', err.message));
   setTimeout(runOrderSweep, 2 * 60 * 1000);
+  // With the new app configured, register its orders/create webhook once on boot.
+  if (process.env.SHOPIFY_CLIENT_ID_NEW) {
+    ensureOrderWebhook()
+      .then(r => console.log('[Orders] orders/create webhook:', JSON.stringify(r)))
+      .catch(err => console.warn('[Orders] Webhook setup failed:', err.message));
+  }
   setInterval(runOrderSweep, 30 * 60 * 1000);
 
   // Review guard sweep: re-check pending Judge.me reviews every 30 minutes

@@ -25,6 +25,46 @@ const STARTING_NUMBER = 300;
 let cachedToken = null;
 let tokenExpiresAt = 0;
 
+// Two credential sets are supported so the app can be replaced without downtime:
+//   SHOPIFY_CLIENT_ID_NEW / SHOPIFY_CLIENT_SECRET_NEW  (new Dev Dashboard app, tried first)
+//   SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET          (current app, fallback)
+// If the new app's token request fails, the server keeps working with the old one.
+let activeCreds = null;
+
+function credentialSets() {
+  return [
+    { name: 'nueva', id: process.env.SHOPIFY_CLIENT_ID_NEW, secret: process.env.SHOPIFY_CLIENT_SECRET_NEW },
+    { name: 'actual', id: process.env.SHOPIFY_CLIENT_ID, secret: process.env.SHOPIFY_CLIENT_SECRET },
+  ].filter(c => c.id && c.secret);
+}
+
+// Which credential set produced the current token ('nueva' or 'actual').
+export function activeCredentialName() { return activeCreds; }
+
+async function requestToken(shop, creds) {
+  const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'client_credentials', client_id: creds.id, client_secret: creds.secret }),
+  });
+  if (!res.ok) throw new Error(`Shopify token request failed (${res.status}): ${await res.text()}`);
+  return res.json();
+}
+
+// Before trusting the new app, check it can do what verification needs:
+// edit customers and read their protected data (email, phone). If not, fall back.
+async function probeNewApp(shop, data) {
+  const scopes = String(data.scope || '').split(',');
+  if (!scopes.includes('write_customers')) throw new Error(`la app nueva no tiene write_customers (tiene: ${data.scope})`);
+  const res = await fetch(`https://${shop}/admin/api/2024-01/graphql.json`, {
+    method: 'POST',
+    headers: { 'X-Shopify-Access-Token': data.access_token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query: '{ customers(first: 1) { nodes { id email phone } } }' }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || json.errors?.length) throw new Error(`la app nueva no puede leer datos de clientes: ${JSON.stringify(json.errors || res.status)}`);
+}
+
 async function getAccessToken() {
   // Return cached token if still valid (with 60s buffer)
   if (cachedToken && Date.now() < tokenExpiresAt - 60_000) {
@@ -32,40 +72,32 @@ async function getAccessToken() {
   }
 
   const shop = process.env.SHOPIFY_STORE_URL; // connabis.myshopify.com
-  const clientId = process.env.SHOPIFY_CLIENT_ID;
-  const clientSecret = process.env.SHOPIFY_CLIENT_SECRET;
-
-  if (!shop || !clientId || !clientSecret) {
+  const sets = credentialSets();
+  if (!shop || !sets.length) {
     throw new Error(
       'Missing Shopify credentials. Set SHOPIFY_STORE_URL, SHOPIFY_CLIENT_ID, and SHOPIFY_CLIENT_SECRET.'
     );
   }
 
-  console.log('[Shopify Auth] Requesting new access token via client credentials grant...');
-
-  const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'client_credentials',
-      client_id: clientId,
-      client_secret: clientSecret,
-    }),
-  });
-
-  if (!res.ok) {
-    const error = await res.text();
-    throw new Error(`Shopify token request failed (${res.status}): ${error}`);
+  let lastErr = null;
+  for (const creds of sets) {
+    try {
+      console.log(`[Shopify Auth] Requesting new access token (app ${creds.name}) via client credentials grant...`);
+      const data = await requestToken(shop, creds);
+      if (creds.name === 'nueva') await probeNewApp(shop, data);
+      // Response: { access_token, scope, expires_in: 86399 }
+      cachedToken = data.access_token;
+      tokenExpiresAt = Date.now() + data.expires_in * 1000;
+      activeCreds = creds.name;
+      console.log('[Shopify Auth] Token obtained, expires in', data.expires_in, 'seconds');
+      console.log(`[Shopify Auth] App ${creds.name}. Scopes:`, data.scope);
+      return cachedToken;
+    } catch (err) {
+      lastErr = err;
+      console.error(`[Shopify Auth] App ${creds.name} failed: ${err.message}`);
+    }
   }
-
-  const data = await res.json();
-  // Response: { access_token, scope, expires_in: 86399 }
-  cachedToken = data.access_token;
-  tokenExpiresAt = Date.now() + data.expires_in * 1000;
-
-  console.log('[Shopify Auth] Token obtained, expires in', data.expires_in, 'seconds');
-  console.log('[Shopify Auth] Scopes:', data.scope);
-  return cachedToken;
+  throw lastErr;
 }
 
 // ─── API Helpers ─────────────────────────────────────────────────
