@@ -1,3 +1,4 @@
+import { adminKey } from '../routes/admin.js';
 // services/email.js — Resend Email Client
 import { Resend } from 'resend';
 import { readFileSync } from 'fs';
@@ -446,7 +447,7 @@ export async function sendErrorAlertEmail({ context, error, customerId, email })
           <tr><td style="padding:6px 8px;font-weight:bold;">Timestamp:</td><td style="padding:6px 8px;">${new Date().toISOString()}</td></tr>
         </table>
         <p style="margin-top:16px;font-size:13px;color:#666;">
-          Check <a href="https://connabis-verification-system.onrender.com/admin/status">admin dashboard</a> for full event log.
+          Check <a href="https://connabis-verification-system.onrender.com/admin/status?key=${adminKey()}">admin dashboard</a> for full event log.
         </p>
       </div>`
   });

@@ -34,6 +34,22 @@ function verifyOverrideToken(token) {
   } catch { return null; }
 }
 
+// ─── Admin key ───────────────────────────────────────────────────────────────
+// Same key as /admin/setup-order-webhook and /admin/check-order: first 24 hex of
+// HMAC-SHA256("setup-order-webhook") with OVERRIDE_SECRET. Pass it as ?key=...
+export function adminKey() {
+  return createHmac('sha256', OVERRIDE_SECRET).update('setup-order-webhook').digest('hex').slice(0, 24);
+}
+function requireKey(req, res, next) {
+  const got = Buffer.from(String(req.query.key || ''));
+  const want = Buffer.from(adminKey());
+  if (got.length === want.length && timingSafeEqual(got, want)) return next();
+  return res.status(403).json({ error: 'forbidden' });
+}
+// Everything under /admin except the signed one-click override link needs the key:
+// /admin/verify could mark anyone as verified and /admin/customers exposes personal data.
+router.use((req, res, next) => (req.path === '/override' ? next() : requireKey(req, res, next)));
+
 // GET /admin/status — HTML dashboard
 router.get('/status', (req, res) => {
   const events = getEvents();
