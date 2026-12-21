@@ -244,7 +244,7 @@ app.listen(PORT, () => {
   // Order backstop sweep: hold any recent unfulfilled order from an unverified
   // customer that the orders/create webhook missed. First run 2 min after boot.
   const runOrderSweep = () => sweepRecentOrders()
-    .then(r => r.flagged && console.log(`[Orders] Sweep checked ${r.checked}, flagged ${r.flagged}`))
+    .then(r => (r.flagged || r.released) && console.log(`[Orders] Sweep checked ${r.checked}, flagged ${r.flagged}, released ${r.released}`))
     .catch(err => console.warn('[Orders] Sweep failed:', err.message));
   setTimeout(runOrderSweep, 2 * 60 * 1000);
   // With the new app configured, register its orders/create webhook once on boot.

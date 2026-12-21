@@ -137,13 +137,39 @@ router.post('/create', async (req, res) => {
 export async function sweepRecentOrders() {
   const since = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
   const { orders } = await shopifyAdminFetch(`/orders.json?status=open&fulfillment_status=unfulfilled&created_at_min=${encodeURIComponent(since)}&limit=100&fields=id,name,email,tags,note,customer,line_items,shipping_address,billing_address,phone,total_price,currency`);
-  let flagged = 0;
+  let flagged = 0, released = 0;
   for (const o of orders || []) {
-    if (String(o.tags || '').toLowerCase().includes(ALERT_TAG.toLowerCase())) continue;
+    if (String(o.tags || '').toLowerCase().includes(ALERT_TAG.toLowerCase())) {
+      // Held only for missing billing data (cédula/celular)? Re-check; if the data
+      // is there now (customer completed it, or the app can now read it), release.
+      if (String(o.note || '').includes('ALERTA: Faltan datos de facturación')) {
+        try {
+          const r = await checkOrder(o);
+          if (!r.reason) { await releaseOrder(o, 'los datos de facturación ya están completos'); released++; }
+        } catch (e) { console.error('[Orders] release check failed', o.name, e.message); }
+      }
+      continue;
+    }
     try { if (await processOrder(o, 'barrido')) flagged++; }
     catch (e) { console.error('[Orders] sweep check failed', o.name, e.message); }
   }
-  return { checked: (orders || []).length, flagged };
+  return { checked: (orders || []).length, flagged, released };
+}
+
+// Undo flagOrder for an order whose only problem is gone: release every hold,
+// drop the ALERTA tag and leave a note line saying why.
+export async function releaseOrder(order, why) {
+  const gid = `gid://shopify/Order/${order.id}`;
+  const data = await shopifyGraphQL(`query($id: ID!) { order(id: $id) { fulfillmentOrders(first: 20) { nodes { id status } } } }`, { id: gid });
+  for (const f of (data?.order?.fulfillmentOrders?.nodes || []).filter(f => f.status === 'ON_HOLD')) {
+    const r = await shopifyGraphQL(`mutation($id: ID!) { fulfillmentOrderReleaseHold(id: $id) { fulfillmentOrder { id status } userErrors { field message } } }`, { id: f.id });
+    const errs = r?.fulfillmentOrderReleaseHold?.userErrors || [];
+    if (errs.length) throw new Error(errs.map(e => e.message).join('; '));
+  }
+  const tags = String(order.tags || '').split(',').map(t => t.trim()).filter(t => t && t.toLowerCase() !== ALERT_TAG.toLowerCase()).join(', ');
+  await shopifyAdminFetch(`/orders/${order.id}.json`, { method: 'PUT', body: JSON.stringify({ order: { id: order.id, tags,
+    note: [order.note, `✅ Liberado automáticamente: ${why}.`].filter(Boolean).join('\n') } }) });
+  logEvent({ type: 'order', status: 'ok', detail: `Pedido ${order.name} liberado: ${why}`, customerId: order.customer?.id, email: order.email });
 }
 
 // Make sure the app that issues our token has its own orders/create webhook here.
