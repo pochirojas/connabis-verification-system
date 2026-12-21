@@ -455,20 +455,24 @@ export async function sendErrorAlertEmail({ context, error, customerId, email })
 }
 
 // Alert admin about an order from a customer who should not have been able to buy
-export async function sendOrderAlertEmail({ orderName, orderId, email, customerId, reason, lines, total, currency }) {
+export async function sendOrderAlertEmail({ orderName, orderId, email, customerId, reason, lines, total, currency, held = false, tagged = false, errors = [] }) {
   const from = getFromEmail();
   const resend = getResendClient();
   const items = (lines || []).map(l => `<li>${l.qty} × ${l.title}${l.variant ? ' — ' + l.variant : ''}</li>`).join('');
   const { error } = await resend.emails.send({
     from, to: 'connabisco@gmail.com',
-    subject: `🚨 ALERTA: pedido ${orderName} de cliente NO verificado — ${email || 'sin email'}`,
+    subject: `🚨 ALERTA: pedido ${orderName} de cliente NO verificado — ${held ? 'RETENIDO' : 'NO SE PUDO RETENER'} — ${email || 'sin email'}`,
     html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:16px;">
       <h2 style="color:#b42318;">🚨 Pedido que NO debió pasar</h2>
       <p><b>Pedido:</b> ${orderName} — ${total} ${currency || ''}</p>
       <p><b>Cliente:</b> ${email || 'N/A'} (ID ${customerId || 'N/A'})</p>
       <p><b>Motivo:</b> ${reason}</p>
       <ul>${items}</ul>
-      <p>El pedido quedó con la etiqueta <b>ALERTA NO VERIFICADO</b>. No lo despaches sin revisar.</p>
+      ${held
+        ? `<p style="background:#ecfdf3;padding:10px;border-radius:6px;">✅ El pedido quedó <b>RETENIDO</b> en Shopify (preparación en espera). Revísalo a mano; para despacharlo, quita la retención en el pedido (<i>Liberar retención</i>).</p>`
+        : `<p style="background:#fef3f2;padding:10px;border-radius:6px;">⚠️ <b>NO se pudo retener el pedido automáticamente.</b> Retenlo a mano en Shopify (pedido → <i>Retener preparación</i>) antes de que alguien lo prepare.</p>`}
+      <p>${tagged ? 'También quedó con la etiqueta <b>ALERTA NO VERIFICADO</b> y una nota.' : 'No se pudo poner la etiqueta ALERTA NO VERIFICADO.'} No lo despaches sin revisar.</p>
+      ${errors.length ? `<p style="color:#667085;font-size:12px;">Detalle técnico: ${errors.map(e => String(e).replace(/</g, '&lt;')).join(' · ')}</p>` : ''}
       <p><a href="https://admin.shopify.com/store/connabis/orders/${orderId}">Ver pedido en Shopify</a>${customerId ? ` · <a href="https://admin.shopify.com/store/connabis/customers/${customerId}">Ver cliente</a>` : ''}</p>
     </div>`
   });

@@ -12,7 +12,7 @@ import profileRoutes from './routes/profile.js';
 import adminRoutes from './routes/admin.js';
 import registerRoutes from './routes/register.js';
 import resendRoutes from './routes/resend.js';
-import ordersRoutes, { checkOrder } from './routes/orders.js';
+import ordersRoutes, { checkOrder, sweepRecentOrders } from './routes/orders.js';
 import reviewsRoutes, { adminRouter as reviewsAdminRoutes, sweepPendingReviews, ensureReviewWebhook } from './routes/reviews.js';
 import { birthdaysAdminRouter, scheduleDailyBirthdaySync, scheduleBootDryRun } from './routes/birthdays.js';
 import { sendTestEmail } from './services/email.js';
@@ -240,6 +240,14 @@ app.listen(PORT, () => {
   // BLOY birthday safety net (only with BLOY_API_KEY and BLOY_BIRTHDAY_AUTOSYNC=true)
   if (scheduleDailyBirthdaySync()) console.log('[BLOY Birthdays] Daily Shopify → BLOY birthday sync scheduled');
   else if (scheduleBootDryRun()) console.log('[BLOY Birthdays] Read-only dry run starts in 1 minute');
+
+  // Order backstop sweep: hold any recent unfulfilled order from an unverified
+  // customer that the orders/create webhook missed. First run 2 min after boot.
+  const runOrderSweep = () => sweepRecentOrders()
+    .then(r => r.flagged && console.log(`[Orders] Sweep checked ${r.checked}, flagged ${r.flagged}`))
+    .catch(err => console.warn('[Orders] Sweep failed:', err.message));
+  setTimeout(runOrderSweep, 2 * 60 * 1000);
+  setInterval(runOrderSweep, 30 * 60 * 1000);
 
   // Review guard sweep: re-check pending Judge.me reviews every 30 minutes
   if (process.env.JUDGEME_API_TOKEN) {
