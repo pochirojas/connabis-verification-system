@@ -247,12 +247,11 @@ app.listen(PORT, () => {
     .then(r => (r.flagged || r.released) && console.log(`[Orders] Sweep checked ${r.checked}, flagged ${r.flagged}, released ${r.released}`))
     .catch(err => console.warn('[Orders] Sweep failed:', err.message));
   setTimeout(runOrderSweep, 2 * 60 * 1000);
-  // With the new app configured, register its orders/create webhook once on boot.
-  if (process.env.SHOPIFY_CLIENT_ID_NEW) {
-    ensureOrderWebhook()
-      .then(r => console.log('[Orders] orders/create webhook:', JSON.stringify(r)))
-      .catch(err => console.warn('[Orders] Webhook setup failed:', err.message));
-  }
+  // Make sure the app whose credentials we use has its own orders/create webhook
+  // here (idempotent). Duplicates from an older app's webhook are skipped by order id.
+  ensureOrderWebhook()
+    .then(r => console.log('[Orders] orders/create webhook:', JSON.stringify(r)))
+    .catch(err => console.warn('[Orders] Webhook setup failed:', err.message));
   setInterval(runOrderSweep, 30 * 60 * 1000);
 
   // Review guard sweep: re-check pending Judge.me reviews every 30 minutes
